@@ -1944,7 +1944,7 @@
   var whatsappStatus = document.getElementById("whatsappStatus");
   var whatsappFallback = document.getElementById("whatsappFallback");
   var lastCartFocus = null;
-  var orderWhatsappNumber = "201020027334";
+  var orderWhatsappNumber = "201123286626";
 
   var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -2022,7 +2022,8 @@
   var STEP_IN  = 55;   /* gap between each item arriving */
   var BG_GAP   = 250;  /* background handoff (outgoing fades, then incoming) */
 
-  function goTo(index){
+  function goTo(index, dir, fromBottom){
+    var landBottom = !!fromBottom;   /* arriving from a scroll-up: start at the end of the previous section */
     index = Math.max(0, Math.min(total - 1, index));
     if (index === current) return;
     if (animating){ pending = index; return; }
@@ -2049,7 +2050,7 @@
       outItems.forEach(function(el){ el.classList.remove("in"); });
       prevS.classList.remove("active");
       nextS.classList.add("active");
-      if (innerNext) innerNext.scrollTop = 0;
+      if (innerNext) innerNext.scrollTop = landBottom ? innerNext.scrollHeight : 0;
       inItems.forEach(function(el){ el.classList.add("in"); });
       finish();
       return;
@@ -2069,7 +2070,7 @@
       prevS.classList.remove("active");
       prevS.classList.add("leaving");
       nextS.classList.add("active");
-      if (innerNext) innerNext.scrollTop = 0;
+      if (innerNext) innerNext.scrollTop = landBottom ? innerNext.scrollHeight : 0;
     }, outDone);
 
     /* PHASE C: incoming content arrives in sequence as its background appears */
@@ -2293,16 +2294,25 @@
       wheelDirection = 0;
       clearTimeout(wheelResetTimer);
       wheelBlockedUntil = Date.now() + 1300;
-      if (direction > 0) next(); else prev();
+      if (direction > 0) next(); else goTo(current - 1, -1, true);
     }
   }, {passive:false});
 
-  /* ---- swipe (axis aware so vertical scroll still works) ---- */
+  /* ---- touch: horizontal swipe + natural vertical scroll between sections ----
+     scrolling inside a section works normally. once you reach its end (or start)
+     and swipe again in the same direction, you flow into the next (or previous) section */
   var sx = 0, sy = 0, tracking = false;
+  var sInner = null, sTop = 0, sAtTop = true, sAtBottom = true;
   deck.addEventListener("touchstart", function(e){
     if (e.touches.length !== 1) { tracking = false; return; }
     if (e.target.closest && e.target.closest("[data-noswipe]")) { tracking = false; return; }
     sx = e.touches[0].clientX; sy = e.touches[0].clientY; tracking = true;
+    sInner = e.target.closest ? e.target.closest(".inner") : null;
+    if (sInner){
+      sTop = sInner.scrollTop;
+      sAtTop = sTop <= 1;
+      sAtBottom = sTop + sInner.clientHeight >= sInner.scrollHeight - 2;
+    } else { sTop = 0; sAtTop = sAtBottom = true; }
   }, {passive:true});
   deck.addEventListener("touchend", function(e){
     if (!tracking) return;
@@ -2312,6 +2322,12 @@
     var dy = t.clientY - sy;
     if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.4){
       if (dx < 0) next(); else prev();
+      return;
+    }
+    if (Math.abs(dy) > 45 && Math.abs(dy) > Math.abs(dx) * 1.4 && !animating){
+      if (sInner && Math.abs(sInner.scrollTop - sTop) > 1) return;   /* it was a normal scroll inside the section */
+      if (dy < 0 && sAtBottom) next();
+      else if (dy > 0 && sAtTop) goTo(current - 1, -1, true);
     }
   }, {passive:true});
 
