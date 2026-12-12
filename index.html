@@ -1580,6 +1580,35 @@
     background:#080808!important;
     color:#fff!important;
   }
+
+  /* ===== SECTION-BY-SECTION SCROLL (snap), same card look as before ===== */
+  html,body{height:100%;scroll-behavior:auto}
+  body{overflow:hidden;padding:0}
+  .deck{
+    overflow-x:hidden;overflow-y:auto;
+    scroll-snap-type:y mandatory;
+    overscroll-behavior-y:contain;
+    -webkit-overflow-scrolling:touch;
+    scrollbar-width:none;
+  }
+  .deck::-webkit-scrollbar{display:none}
+  .stage-bg{display:none}
+  .slide{
+    position:relative;inset:auto;opacity:1;visibility:visible;transition:none;
+    display:block;min-height:100%;
+    scroll-snap-align:start;scroll-snap-stop:always;
+  }
+  .slide[data-slide="1"],.slide[data-slide="3"],.slide[data-slide="5"]{background:#080808}
+  .slide[data-slide="0"],.slide[data-slide="2"],.slide[data-slide="4"],.slide[data-slide="6"]{background:#fff}
+  .slide .inner{
+    height:auto;min-height:100%;overflow:visible;
+    overscroll-behavior:auto;touch-action:pan-y;
+  }
+  .slide[data-slide="0"]{height:100%}
+  .slide[data-slide="0"] .inner{height:100%}
+  .footerbar{justify-content:center}
+  .footerbar .cart-btn{padding:8px 26px;font-size:17px}
+  @media(max-width:640px){.footerbar .cart-btn{padding:7px 22px}}
 </style>
 </head>
 <body>
@@ -1775,14 +1804,6 @@
     </svg>
     <span> اطلب دلوقتي</span><span class="cart-count" id="cartCount" hidden>٠</span>
   </button>
-  <div class="nav-pills">
-    <button class="pill" id="prevBtn" aria-label="الشريحة السابقة">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M15 5l-7 7 7 7"/></svg>
-    </button>
-    <button class="pill" id="nextBtn" aria-label="الشريحة التالية">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M9 5l7 7-7 7"/></svg>
-    </button>
-  </div>
 </footer>
 
 <div class="cart-modal" id="cartModal" aria-hidden="true">
@@ -1930,8 +1951,6 @@
   var menuBtn = document.getElementById("menuBtn");
   var navPop  = document.getElementById("navPop");
   var navClose= document.getElementById("navClose");
-  var prevBtn = document.getElementById("prevBtn");
-  var nextBtn = document.getElementById("nextBtn");
   var cartModal = document.getElementById("cartModal");
   var cartDialog = cartModal.querySelector('[role="dialog"]');
   var openCartBtn = document.getElementById("openCart");
@@ -2001,10 +2020,28 @@
     });
   }
 
-  /* failsafe: if anything stalls, force everything visible after 3s */
-  setTimeout(function(){
+  /* reveal-on-scroll: each block fades in the first time it enters the screen */
+  var io = null;
+  if ("IntersectionObserver" in window && !reduced){
+    io = new IntersectionObserver(function(entries){
+      entries.forEach(function(en){
+        if (en.isIntersecting){
+          var el = en.target;
+          var idx = parseInt(el.getAttribute("data-ri") || "0", 10);
+          setTimeout(function(){ el.classList.add("in"); }, idx * 70);
+          io.unobserve(el);
+        }
+      });
+    }, {root:deck, threshold:0.08});
+    slides.forEach(function(sl){
+      sl.querySelectorAll("[data-reveal]").forEach(function(el, i){
+        el.setAttribute("data-ri", Math.min(i, 6));
+        io.observe(el);
+      });
+    });
+  } else {
     document.querySelectorAll("[data-reveal]").forEach(function(el){ el.classList.add("in"); });
-  }, 3000);
+  }
 
   function pad(n){
     return ((n < 9 ? "0" : "") + (n + 1)).replace(/[0-9]/g, function(d){ return "٠١٢٣٤٥٦٧٨٩"[d]; });
@@ -2013,79 +2050,31 @@
   function update(){
     if (nowEl) nowEl.textContent = pad(current);
     if (progBar) progBar.style.width = ((current + 1) / total * 100) + "%";
-    if (prevBtn) prevBtn.disabled = (current === 0);
-    if (nextBtn) nextBtn.disabled = (current === total - 1);
   }
 
-  /* transition timing knobs (ms): raise to slow the choreography, lower to speed it */
-  var STEP_OUT = 40;   /* gap between each item leaving */
-  var STEP_IN  = 55;   /* gap between each item arriving */
-  var BG_GAP   = 250;  /* background handoff (outgoing fades, then incoming) */
-
-  function goTo(index, dir, fromBottom){
-    var landBottom = !!fromBottom;   /* arriving from a scroll-up: start at the end of the previous section */
+  /* jump to a section (used by the menu and the logo) */
+  function goTo(index){
     index = Math.max(0, Math.min(total - 1, index));
-    if (index === current) return;
-    if (animating){ pending = index; return; }
-    animating = true;
-
-    var prevS = slides[current];
-    var nextS = slides[index];
-    current = index;
-    update();
-
-    var outItems = Array.prototype.slice.call(prevS.querySelectorAll("[data-reveal].in"));
-    var inItems  = Array.prototype.slice.call(nextS.querySelectorAll("[data-reveal]"));
-    inItems.forEach(function(el){ el.classList.remove("in"); });   /* incoming starts hidden */
-    var innerNext = nextS.querySelector(".inner");
-
-    function finish(){
-      slides.forEach(function(s){ if (s !== nextS){ s.classList.remove("active"); s.classList.remove("leaving"); s.classList.remove("out"); } });
-      animating = false;
-      if (pending !== null){ var p = pending; pending = null; goTo(p); }
-    }
-
-    if (reduced){
-      if (stageBg) stageBg.style.backgroundColor = slideColor(nextS);
-      outItems.forEach(function(el){ el.classList.remove("in"); });
-      prevS.classList.remove("active");
-      nextS.classList.add("active");
-      if (innerNext) innerNext.scrollTop = landBottom ? innerNext.scrollHeight : 0;
-      inItems.forEach(function(el){ el.classList.add("in"); });
-      finish();
-      return;
-    }
-
-    /* PHASE A: outgoing content leaves in sequence (last item first) */
-    prevS.classList.add("out");
-    outItems.slice().reverse().forEach(function(el, i){
-      setTimeout(function(){ el.classList.remove("in"); }, i * STEP_OUT);
-    });
-    var outDone = (outItems.length ? (outItems.length - 1) * STEP_OUT : 0) + 180;
-
-    /* PHASE B: blend the persistent background colour, then swap which
-       slide owns the content. the colour change is one smooth interpolation */
-    setTimeout(function(){
-      if (stageBg) stageBg.style.backgroundColor = slideColor(nextS);
-      prevS.classList.remove("active");
-      prevS.classList.add("leaving");
-      nextS.classList.add("active");
-      if (innerNext) innerNext.scrollTop = landBottom ? innerNext.scrollHeight : 0;
-    }, outDone);
-
-    /* PHASE C: incoming content arrives in sequence as its background appears */
-    setTimeout(function(){
-      inItems.forEach(function(el, i){
-        setTimeout(function(){ el.classList.add("in"); }, i * STEP_IN);
-      });
-    }, outDone + BG_GAP);
-
-    var inDone = (inItems.length ? (inItems.length - 1) * STEP_IN : 0) + 500;
-    setTimeout(finish, outDone + BG_GAP + inDone);
+    deck.scrollTo({top: slides[index].offsetTop, behavior: reduced ? "auto" : "smooth"});
   }
 
-  function next(){ if (current < total - 1) goTo(current + 1, 1); }
-  function prev(){ if (current > 0) goTo(current - 1, -1); }
+  /* keep the counter / progress bar in sync with normal scrolling */
+  var ticking = false;
+  function onScroll(){
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(function(){
+      ticking = false;
+      var mid = deck.scrollTop + deck.clientHeight / 2, found = current;
+      for (var i = 0; i < slides.length; i++){
+        var t = slides[i].offsetTop;
+        if (t <= mid && t + slides[i].offsetHeight > mid){ found = i; break; }
+      }
+      if (found !== current){ current = found; update(); }
+    });
+  }
+  deck.addEventListener("scroll", onScroll, {passive:true});
+  window.addEventListener("resize", onScroll);
 
   /* ---- menu ---- */
   function openMenu(){
@@ -2217,8 +2206,6 @@
     }
   });
 
-  prevBtn.addEventListener("click", prev);
-  nextBtn.addEventListener("click", next);
 
   /* ---- keyboard ---- */
   document.addEventListener("keydown", function(e){
@@ -2239,102 +2226,11 @@
       if (e.key === "Escape") closeMenu();
       return;
     }
-    switch(e.key){
-      case "ArrowLeft": case "ArrowDown": case "PageDown":
-        e.preventDefault(); next(); break;
-      case "ArrowRight": case "ArrowUp": case "PageUp":
-        e.preventDefault(); prev(); break;
-      case " ":
-        e.preventDefault(); next(); break;
-      case "Home":
-        e.preventDefault(); goTo(0); break;
-      case "End":
-        e.preventDefault(); goTo(total - 1); break;
-      default:
-        if (/^[1-9]$/.test(e.key) && parseInt(e.key,10) <= total){ e.preventDefault(); goTo(parseInt(e.key,10) - 1); }
-    }
   });
 
-  /* ---- mouse wheel navigation ---- */
-  var wheelDelta = 0;
-  var wheelDirection = 0;
-  var wheelResetTimer = null;
-  var wheelBlockedUntil = 0;
-  deck.addEventListener("wheel", function(e){
-    if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-
-    var inner = e.target.closest && e.target.closest(".inner");
-    if (inner){
-      var canScroll = e.deltaY > 0
-        ? inner.scrollTop + inner.clientHeight < inner.scrollHeight - 1
-        : inner.scrollTop > 0;
-      if (canScroll){
-        wheelDelta = 0;
-        wheelDirection = 0;
-        return;
-      }
-    }
-
-    var direction = e.deltaY > 0 ? 1 : -1;
-    if (current + direction < 0 || current + direction >= total) return;
-    e.preventDefault();
-    if (animating || Date.now() < wheelBlockedUntil) return;
-
-    if (direction !== wheelDirection) wheelDelta = 0;
-    wheelDirection = direction;
-    wheelDelta += Math.abs(e.deltaY);
-    clearTimeout(wheelResetTimer);
-    wheelResetTimer = setTimeout(function(){
-      wheelDelta = 0;
-      wheelDirection = 0;
-    }, 180);
-
-    if (wheelDelta >= 55){
-      wheelDelta = 0;
-      wheelDirection = 0;
-      clearTimeout(wheelResetTimer);
-      wheelBlockedUntil = Date.now() + 1300;
-      if (direction > 0) next(); else goTo(current - 1, -1, true);
-    }
-  }, {passive:false});
-
-  /* ---- touch: horizontal swipe + natural vertical scroll between sections ----
-     scrolling inside a section works normally. once you reach its end (or start)
-     and swipe again in the same direction, you flow into the next (or previous) section */
-  var sx = 0, sy = 0, tracking = false;
-  var sInner = null, sTop = 0, sAtTop = true, sAtBottom = true;
-  deck.addEventListener("touchstart", function(e){
-    if (e.touches.length !== 1) { tracking = false; return; }
-    if (e.target.closest && e.target.closest("[data-noswipe]")) { tracking = false; return; }
-    sx = e.touches[0].clientX; sy = e.touches[0].clientY; tracking = true;
-    sInner = e.target.closest ? e.target.closest(".inner") : null;
-    if (sInner){
-      sTop = sInner.scrollTop;
-      sAtTop = sTop <= 1;
-      sAtBottom = sTop + sInner.clientHeight >= sInner.scrollHeight - 2;
-    } else { sTop = 0; sAtTop = sAtBottom = true; }
-  }, {passive:true});
-  deck.addEventListener("touchend", function(e){
-    if (!tracking) return;
-    tracking = false;
-    var t = e.changedTouches[0];
-    var dx = t.clientX - sx;
-    var dy = t.clientY - sy;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.4){
-      if (dx < 0) next(); else prev();
-      return;
-    }
-    if (Math.abs(dy) > 45 && Math.abs(dy) > Math.abs(dx) * 1.4 && !animating){
-      if (sInner && Math.abs(sInner.scrollTop - sTop) > 1) return;   /* it was a normal scroll inside the section */
-      if (dy < 0 && sAtBottom) next();
-      else if (dy > 0 && sAtTop) goTo(current - 1, -1, true);
-    }
-  }, {passive:true});
-
   /* init */
-  if (stageBg) stageBg.style.backgroundColor = slideColor(slides[0]);
-  reveal(slides[0]);
   update();
+  onScroll();
   fillMarquees();
   if (document.fonts && document.fonts.ready){ document.fonts.ready.then(fillMarquees); }
   window.addEventListener("resize", debounce(fillMarquees, 200));
